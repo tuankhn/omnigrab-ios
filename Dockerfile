@@ -9,6 +9,7 @@ COPY . .
 RUN chmod -R a+rX /app
 
 ENV HOME=/tmp \
-    XDG_CACHE_HOME=/tmp/.cache
+    XDG_CACHE_HOME=/tmp/.cache \
+    OTEL_SDK_DISABLED=true
 
 CMD ["sh", "-c", "uvicorn server:app --host 0.0.0.0 --port ${PORT:-10000}"]
