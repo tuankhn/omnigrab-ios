@@ -680,7 +680,7 @@ def resolve_public_base_url(request: Request) -> str:
     return f"{proto}://{host}"
 
 
-@app.get("/health")
+@app.api_route("/health", methods=["GET", "HEAD"])
 async def health_check():
     return {"status": "ok"}
 

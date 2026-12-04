@@ -5,7 +5,5 @@ services:
     plan: free
     healthCheckPath: /health
     envVars:
-      - key: PORT
-        value: "7860"
       - key: PUBLIC_BASE_URL
         value: "https://omnigrab-mmihash.onrender.com"
