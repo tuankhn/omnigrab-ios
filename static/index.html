@@ -1,0 +1,936 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="light dark" />
+  <script>
+    try {
+      const savedScheme = localStorage.getItem("omnigrab-scheme");
+      if (savedScheme === "light" || savedScheme === "dark") {
+        document.querySelector('meta[name="color-scheme"]').content = savedScheme;
+      }
+    } catch (_) {}
+  </script>
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="OmniGrab" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/manifest.json" />
+  <title>OmniGrab</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --canvas: light-dark(#F7F6F3, #111110);
+      --surface: light-dark(#FFFFFF, #1B1B19);
+      --subtle: light-dark(#EFECE6, #262624);
+      --hairline: light-dark(#E4E2DC, #2E2E2B);
+      --ink: light-dark(#141413, #F3F2EE);
+      --on-ink: light-dark(#FFFFFF, #141413);
+      --muted: light-dark(#6B6A65, #A2A09A);
+      --placeholder: light-dark(#9B9A94, #6E6D68);
+      --ok-bg: light-dark(#EDF3EC, #1B2E1E);
+      --ok-text: light-dark(#2D5F32, #8CD194);
+      --err-text: light-dark(#9F2F2D, #F29B99);
+    }
+    :root:has(> head > meta[name="color-scheme"][content="dark"]) {
+      color-scheme: dark;
+    }
+    :root:has(> head > meta[name="color-scheme"][content="light"]) {
+      color-scheme: light;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      margin: 0;
+      padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 24px);
+      background: var(--canvas);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    ::selection {
+      background: color-mix(in srgb, var(--ink) 16%, transparent);
+    }
+
+    .wrap {
+      max-width: 480px;
+      margin: 0 auto;
+      padding: 14px 20px 36px;
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 0 18px;
+    }
+
+    .brand {
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      margin: 0;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .pill-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 36px;
+      padding: 0 13px;
+      border-radius: 999px;
+      border: 1px solid var(--hairline);
+      background: var(--subtle);
+      color: var(--ink);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      border: none;
+      background: transparent;
+      color: var(--ink);
+      cursor: pointer;
+    }
+
+    .icon-btn:active, .pill-btn:active, .cta-btn:active {
+      transform: scale(0.98);
+    }
+
+    .slots {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .slot-row {
+      display: flex;
+      align-items: center;
+      min-height: 50px;
+      padding: 0 4px 0 14px;
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: 12px;
+      transition: border-color 0.15s ease;
+    }
+
+    .slot-row.has-url {
+      border-color: color-mix(in srgb, var(--ink) 35%, transparent);
+    }
+
+    .plat-tag {
+      padding: 3px 7px;
+      border-radius: 6px;
+      background: var(--subtle);
+      color: var(--ink);
+      font-size: 11px;
+      font-weight: 600;
+      margin-right: 8px;
+      flex-shrink: 0;
+    }
+
+    .slot-input {
+      flex: 1;
+      min-width: 0;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: var(--ink);
+      /* 16px prevents iOS Safari auto-zoom on input focus */
+      font-size: 16px;
+      padding: 12px 0;
+    }
+
+    .slot-input::placeholder {
+      color: var(--placeholder);
+    }
+
+    .slot-act {
+      width: 42px;
+      height: 42px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+      flex-shrink: 0;
+      border-radius: 8px;
+    }
+
+    .controls-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 12px;
+    }
+
+    .seg-bar {
+      flex: 1;
+      display: flex;
+      gap: 2px;
+      padding: 3px;
+      background: var(--subtle);
+      border-radius: 10px;
+    }
+
+    .seg-item {
+      flex: 1;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 8px 4px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+
+    .seg-item.active {
+      background: var(--surface);
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .add-slot-btn {
+      width: 38px;
+      height: 36px;
+      border-radius: 10px;
+      border: none;
+      background: var(--subtle);
+      color: var(--ink);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .cta-btn {
+      margin-top: 12px;
+      width: 100%;
+      height: 50px;
+      border: none;
+      border-radius: 12px;
+      background: var(--ink);
+      color: var(--on-ink);
+      font-size: 15px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      cursor: pointer;
+    }
+
+    .cta-btn:disabled {
+      opacity: 0.6;
+      cursor: default;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin: 26px 0 10px;
+    }
+
+    .section-title {
+      font-size: 16px;
+      font-weight: 600;
+      margin: 0;
+    }
+
+    .text-btn {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 13px;
+      padding: 4px 6px;
+      cursor: pointer;
+    }
+
+    .tasks-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .task-card {
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: 12px;
+      padding: 12px 14px;
+    }
+
+    .task-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .task-info {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .task-title {
+      font-size: 15px;
+      font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin: 0 0 3px;
+    }
+
+    .task-meta {
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin: 0;
+    }
+
+    .task-meta.err {
+      color: var(--err-text);
+    }
+
+    .task-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .save-btn {
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 8px;
+      border: none;
+      background: var(--ink);
+      color: var(--on-ink);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .progress-track {
+      margin-top: 9px;
+      height: 3px;
+      width: 100%;
+      background: var(--subtle);
+      border-radius: 2px;
+      overflow: hidden;
+    }
+
+    .progress-bar {
+      height: 100%;
+      background: var(--ink);
+      transition: width 0.25s ease;
+    }
+
+    dialog {
+      width: calc(100% - 32px);
+      max-width: 420px;
+      border: 1px solid var(--hairline);
+      border-radius: 20px;
+      background: var(--canvas);
+      color: var(--ink);
+      padding: 20px;
+    }
+
+    dialog::backdrop {
+      background: rgba(0, 0, 0, 0.4);
+    }
+
+    .dlg-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+
+    .dlg-title {
+      font-size: 17px;
+      font-weight: 600;
+      margin: 0;
+    }
+
+    .step-list {
+      margin: 12px 0 16px;
+      padding-left: 18px;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.65;
+    }
+
+    details {
+      margin-top: 12px;
+      border-top: 1px solid var(--hairline);
+      padding-top: 12px;
+    }
+
+    summary {
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      color: var(--ink);
+    }
+
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+      transform: translateX(-50%) translateY(16px);
+      background: var(--ink);
+      color: var(--on-ink);
+      padding: 10px 16px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 500;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      z-index: 50;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="header">
+      <h1 class="brand">OmniGrab</h1>
+      <div class="header-actions">
+        <button type="button" class="pill-btn" id="openShortcutBtn">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+          </svg>
+          Phím tắt iOS
+        </button>
+        <button type="button" class="icon-btn" id="openSettingsBtn" aria-label="Tuỳ chỉnh">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="4" y1="21" x2="4" y2="14"></line>
+            <line x1="4" y1="10" x2="4" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="12"></line>
+            <line x1="12" y1="8" x2="12" y2="3"></line>
+            <line x1="20" y1="21" x2="20" y2="16"></line>
+            <line x1="20" y1="12" x2="20" y2="3"></line>
+            <line x1="1" y1="14" x2="7" y2="14"></line>
+            <line x1="9" y1="8" x2="15" y2="8"></line>
+            <line x1="17" y1="16" x2="23" y2="16"></line>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <main>
+      <div class="slots" id="slotsContainer"></div>
+
+      <div class="controls-row">
+        <div class="seg-bar" role="radiogroup" aria-label="Chất lượng tải">
+          <button type="button" class="seg-item active" data-fmt="video_max">Nét nhất</button>
+          <button type="button" class="seg-item" data-fmt="video_1080p">1080p</button>
+          <button type="button" class="seg-item" data-fmt="video_720p">720p</button>
+          <button type="button" class="seg-item" data-fmt="audio_mp3">MP3</button>
+        </div>
+        <button type="button" class="add-slot-btn" id="addSlotBtn" aria-label="Thêm ô nhập link">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+        </button>
+      </div>
+
+      <button type="button" class="cta-btn" id="submitBtn">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="12" y1="5" x2="12" y2="19"></line>
+          <polyline points="19 12 12 19 5 12"></polyline>
+        </svg>
+        <span id="submitLabel">Dán &amp; Tải ngay</span>
+      </button>
+
+      <section id="tasksSection" hidden>
+        <div class="section-head">
+          <h2 class="section-title">Tải xuống</h2>
+          <button type="button" class="text-btn" id="clearDoneBtn" hidden>Xoá mục xong</button>
+        </div>
+        <div class="tasks-list" id="tasksList"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- iOS Shortcut & Pop-up Back-Tap Dialog -->
+  <dialog id="shortcutDialog" closedby="any" aria-labelledby="shortcutTitle">
+    <div class="dlg-head">
+      <h2 class="dlg-title" id="shortcutTitle">Tải ngầm &amp; Pop-up trên iPhone</h2>
+      <button type="button" class="icon-btn" data-close-dlg="shortcutDialog" aria-label="Đóng">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <p style="margin:0 0 14px; font-size:14px; color:var(--muted); line-height:1.55;">
+      Thêm Phím tắt đã ký sẵn chứng chỉ Apple để tải ngầm trên Dynamic Island và tự lưu thẳng vào ứng dụng <strong>Ảnh</strong> mà không cần thoát TikTok, X, YouTube hay Facebook:
+    </p>
+    <a href="/install-shortcut" class="cta-btn" style="text-decoration:none; margin-top:0;">
+      Thêm Phím Tắt iPhone (1-Chạm)
+    </a>
+    <details>
+      <summary>Mẹo bật Pop-up dán nhiều link khi gõ mặt lưng</summary>
+      <ol class="step-list">
+        <li>Vào <strong>Cài đặt iPhone → Trợ năng → Cảm ứng → Chạm vào mặt sau</strong>.</li>
+        <li>Chọn <strong>Chạm hai lần</strong> → gán vào phím tắt <strong>Tải OmniGrab</strong>.</li>
+        <li>Đang lướt bất kỳ app nào, gõ nhẹ 2 cái vào lưng iPhone là ô Pop-up hiện ngay trên đỉnh màn hình để dán 1 hoặc nhiều link!</li>
+      </ol>
+    </details>
+    <details>
+      <summary>Đưa icon OmniGrab ra màn hình chính iPhone</summary>
+      <ol class="step-list">
+        <li>Trên Safari, bấm nút <strong>Chia sẻ</strong> ở cạnh dưới màn hình.</li>
+        <li>Chọn <strong>Thêm vào Màn hình chính</strong> để mở full màn hình như app thật.</li>
+      </ol>
+    </details>
+  </dialog>
+
+  <!-- Settings Dialog -->
+  <dialog id="settingsDialog" closedby="any" aria-labelledby="settingsTitle">
+    <div class="dlg-head">
+      <h2 class="dlg-title" id="settingsTitle">Tuỳ chỉnh</h2>
+      <button type="button" class="icon-btn" data-close-dlg="settingsDialog" aria-label="Đóng">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div style="font-size:13px; color:var(--muted); margin-bottom:8px;">Giao diện</div>
+    <div class="seg-bar" id="themeBar">
+      <button type="button" class="seg-item" data-scheme="light">Sáng</button>
+      <button type="button" class="seg-item" data-scheme="dark">Tối</button>
+      <button type="button" class="seg-item" data-scheme="system">Tự động</button>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const URL_RE = /https?:\/\/[^\s"'<>\]\)]+/gi;
+    const TRAIL = /[.,;!?)}\]"']+$/;
+
+    function extractUrls(raw) {
+      if (!raw) return [];
+      const matches = raw.match(URL_RE) || [];
+      const out = [];
+      for (const m of matches) {
+        const clean = m.trim().replace(TRAIL, "");
+        if (/^https?:\/\//i.test(clean) && !out.includes(clean)) out.push(clean);
+      }
+      return out;
+    }
+
+    function detectPlatform(url) {
+      const l = url.toLowerCase();
+      if (l.includes("tiktok.com") || l.includes("douyin.com")) return "TikTok";
+      if (l.includes("youtube.com") || l.includes("youtu.be")) return "YouTube";
+      if (l.includes("facebook.com") || l.includes("fb.watch") || l.includes("fb.com")) return "Facebook";
+      if (l.includes("instagram.com") || l.includes("instagr.am")) return "Instagram";
+      if (l.includes("x.com") || l.includes("twitter.com") || l.includes("t.co/")) return "X";
+      if (l.includes("reddit.com") || l.includes("redd.it")) return "Reddit";
+      return "Video";
+    }
+
+    let clientId = localStorage.getItem("omnigrab-client-id");
+    if (!clientId) {
+      clientId = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2));
+      localStorage.setItem("omnigrab-client-id", clientId);
+    }
+
+    let selectedFormat = "video_max";
+    let slots = ["", ""];
+    let toastTimer = null;
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
+    }
+
+    const slotsContainer = document.getElementById("slotsContainer");
+    const submitLabel = document.getElementById("submitLabel");
+
+    function getReadyUrls() {
+      const all = [];
+      for (const s of slots) {
+        for (const u of extractUrls(s)) {
+          if (!all.includes(u)) all.push(u);
+        }
+      }
+      return all;
+    }
+
+    function updateSubmitLabel() {
+      const ready = getReadyUrls();
+      if (ready.length === 0) submitLabel.textContent = "Dán & Tải ngay";
+      else if (ready.length === 1) submitLabel.textContent = "Tải xuống";
+      else submitLabel.textContent = `Tải ${ready.length} mục`;
+    }
+
+    function renderSlots(focusIndex = null) {
+      slotsContainer.innerHTML = "";
+      slots.forEach((val, idx) => {
+        const firstUrl = extractUrls(val)[0] || null;
+        const row = document.createElement("div");
+        row.className = "slot-row" + (firstUrl ? " has-url" : "");
+
+        if (firstUrl) {
+          const tag = document.createElement("span");
+          tag.className = "plat-tag";
+          tag.textContent = detectPlatform(firstUrl);
+          row.appendChild(tag);
+        }
+
+        const input = document.createElement("input");
+        input.type = "url";
+        input.className = "slot-input";
+        input.placeholder = idx === 0 ? "Dán link video..." : "Thêm link khác...";
+        input.value = val;
+        input.autocomplete = "off";
+        input.spellcheck = false;
+
+        input.addEventListener("input", (e) => {
+          handleSlotInput(idx, e.target.value);
+        });
+
+        row.appendChild(input);
+
+        const act = document.createElement("button");
+        act.type = "button";
+        act.className = "slot-act";
+        if (!val.trim()) {
+          act.setAttribute("aria-label", "Dán link");
+          act.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/></svg>';
+          act.addEventListener("click", async () => {
+            try {
+              const clip = await navigator.clipboard.readText();
+              if (!clip.trim()) return showToast("Bộ nhớ tạm đang trống");
+              handleSlotInput(idx, clip, true);
+            } catch (_) {
+              input.focus();
+              showToast("Chạm giữ ô để dán link");
+            }
+          });
+        } else {
+          act.setAttribute("aria-label", "Xoá ô");
+          act.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+          act.addEventListener("click", () => {
+            if (slots.length > 2) slots.splice(idx, 1);
+            else slots[idx] = "";
+            renderSlots();
+          });
+        }
+
+        row.appendChild(act);
+        slotsContainer.appendChild(row);
+      });
+
+      if (focusIndex !== null && slotsContainer.children[focusIndex]) {
+        const inp = slotsContainer.children[focusIndex].querySelector("input");
+        if (inp) inp.focus();
+      }
+      updateSubmitLabel();
+    }
+
+    function handleSlotInput(idx, raw, forceReRender = false) {
+      const found = extractUrls(raw);
+      if (found.length > 1) {
+        slots[idx] = found[0];
+        for (const extra of found.slice(1)) {
+          const emptyIdx = slots.findIndex((s) => !s.trim());
+          if (emptyIdx !== -1) slots[emptyIdx] = extra;
+          else slots.push(extra);
+        }
+        if (slots[slots.length - 1].trim()) slots.push("");
+        renderSlots();
+        return;
+      }
+
+      const clean = found[0] || raw;
+      const hadUrlBefore = extractUrls(slots[idx]).length > 0;
+      slots[idx] = clean;
+
+      let appended = false;
+      if (idx === slots.length - 1 && clean.trim()) {
+        slots.push("");
+        appended = true;
+      }
+
+      if (forceReRender || appended || hadUrlBefore !== (found.length > 0)) {
+        renderSlots(forceReRender ? null : idx);
+      } else {
+        updateSubmitLabel();
+      }
+    }
+
+    document.getElementById("addSlotBtn").addEventListener("click", () => {
+      slots.push("");
+      renderSlots(slots.length - 1);
+    });
+
+    document.querySelectorAll("[data-fmt]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        selectedFormat = btn.dataset.fmt;
+        document.querySelectorAll("[data-fmt]").forEach((b) => b.classList.toggle("active", b === btn));
+      });
+    });
+
+    async function enqueueUrls(urls) {
+      const resp = await fetch("/api/enqueue", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ client_id: clientId, urls, format: selectedFormat }),
+      });
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        throw new Error(err.detail || "Không gửi được link");
+      }
+      const data = await resp.json();
+      showToast(`Đang tải ngầm ${data.added} mục`);
+      fetchTasks();
+    }
+
+    document.getElementById("submitBtn").addEventListener("click", async () => {
+      let ready = getReadyUrls();
+      if (ready.length === 0) {
+        try {
+          const clip = await navigator.clipboard.readText();
+          ready = extractUrls(clip);
+        } catch (_) {}
+      }
+      if (ready.length === 0) {
+        showToast("Hãy dán link vào ô trước nhé");
+        return;
+      }
+      slots = ["", ""];
+      renderSlots();
+      try {
+        await enqueueUrls(ready);
+      } catch (e) {
+        showToast(e.message);
+      }
+    });
+
+    const FMT_LABELS = {
+      video_max: "Nét nhất",
+      video_1080p: "1080p",
+      video_720p: "720p",
+      audio_mp3: "MP3",
+    };
+
+    function formatMeta(t) {
+      const head = `${t.platform} · ${FMT_LABELS[t.format] || "MP4"}`;
+      if (t.status === "queued") return `${head} · Đang chờ`;
+      if (t.status === "fetching") return `${head} · Đang lấy link`;
+      if (t.status === "downloading") return `${head} · ${Math.round(t.progress)}%`;
+      if (t.status === "merging") return `${head} · Đang ghép file`;
+      if (t.status === "completed") return `${head} · Sẵn sàng lưu`;
+      return t.error || `${head} · Lỗi tải`;
+    }
+
+    async function saveToIphonePhotosOrDownload(task) {
+      const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+      if (isIOS && navigator.canShare) {
+        try {
+          showToast("Đang chuẩn bị lưu vào Ảnh...");
+          const res = await fetch(task.download_url);
+          const blob = await res.blob();
+          const ext = task.mime_type.includes("audio") ? "mp3" : "mp4";
+          const file = new File([blob], task.file_name || `OmniGrab.${ext}`, { type: task.mime_type });
+          if (navigator.canShare({ files: [file] })) {
+            await navigator.share({ files: [file] });
+            return;
+          }
+        } catch (err) {
+          if (err && err.name === "AbortError") return;
+        }
+      }
+      window.location.href = task.download_url;
+    }
+
+    async function fetchTasks() {
+      try {
+        const res = await fetch(`/api/tasks?client_id=${encodeURIComponent(clientId)}`);
+        if (!res.ok) return;
+        const { tasks } = await res.json();
+        renderTasks(tasks || []);
+      } catch (_) {}
+    }
+
+    function renderTasks(tasks) {
+      const section = document.getElementById("tasksSection");
+      const list = document.getElementById("tasksList");
+      const clearBtn = document.getElementById("clearDoneBtn");
+
+      if (!tasks.length) {
+        section.hidden = true;
+        return;
+      }
+      section.hidden = false;
+      clearBtn.hidden = !tasks.some((t) => t.status === "completed" || t.status === "failed");
+
+      list.innerHTML = "";
+      for (const t of tasks) {
+        const isActive = ["queued", "fetching", "downloading", "merging"].includes(t.status);
+        const card = document.createElement("div");
+        card.className = "task-card";
+
+        const top = document.createElement("div");
+        top.className = "task-top";
+
+        const info = document.createElement("div");
+        info.className = "task-info";
+
+        const title = document.createElement("p");
+        title.className = "task-title";
+        title.textContent = t.title || t.url;
+
+        const meta = document.createElement("p");
+        meta.className = "task-meta" + (t.status === "failed" ? " err" : "");
+        meta.textContent = formatMeta(t);
+
+        info.appendChild(title);
+        info.appendChild(meta);
+        top.appendChild(info);
+
+        const acts = document.createElement("div");
+        acts.className = "task-actions";
+
+        if (t.status === "completed" && t.download_url) {
+          const saveBtn = document.createElement("button");
+          saveBtn.type = "button";
+          saveBtn.className = "save-btn";
+          saveBtn.textContent = "Lưu về máy";
+          saveBtn.addEventListener("click", () => saveToIphonePhotosOrDownload(t));
+          acts.appendChild(saveBtn);
+        } else if (t.status === "failed") {
+          const retryBtn = document.createElement("button");
+          retryBtn.type = "button";
+          retryBtn.className = "icon-btn";
+          retryBtn.setAttribute("aria-label", "Thử lại");
+          retryBtn.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>';
+          retryBtn.addEventListener("click", async () => {
+            await fetch(`/api/tasks/${t.id}/retry?client_id=${encodeURIComponent(clientId)}`, { method: "POST" });
+            fetchTasks();
+          });
+          acts.appendChild(retryBtn);
+        }
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "icon-btn";
+        delBtn.setAttribute("aria-label", "Xoá");
+        delBtn.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+        delBtn.addEventListener("click", async () => {
+          await fetch(`/api/tasks/${t.id}?client_id=${encodeURIComponent(clientId)}`, { method: "DELETE" });
+          fetchTasks();
+        });
+        acts.appendChild(delBtn);
+
+        top.appendChild(acts);
+        card.appendChild(top);
+
+        if (isActive) {
+          const track = document.createElement("div");
+          track.className = "progress-track";
+          const bar = document.createElement("div");
+          bar.className = "progress-bar";
+          bar.style.width = `${Math.max(6, Math.min(100, t.progress || 6))}%`;
+          track.appendChild(bar);
+          card.appendChild(track);
+        }
+
+        list.appendChild(card);
+      }
+    }
+
+    document.getElementById("clearDoneBtn").addEventListener("click", async () => {
+      await fetch(`/api/tasks/clear?client_id=${encodeURIComponent(clientId)}`, { method: "POST" });
+      fetchTasks();
+    });
+
+    // Dialog controls + Safari light-dismiss fallback (Modern Web Guidance)
+    function setupDialog(id, triggerId) {
+      const dlg = document.getElementById(id);
+      document.getElementById(triggerId).addEventListener("click", () => dlg.showModal());
+      if (!("closedBy" in HTMLDialogElement.prototype)) {
+        dlg.addEventListener("click", (event) => {
+          if (event.target !== dlg) return;
+          const rect = dlg.getBoundingClientRect();
+          const inside = rect.top <= event.clientY && event.clientY <= rect.top + rect.height &&
+                         rect.left <= event.clientX && event.clientX <= rect.left + rect.width;
+          if (!inside) dlg.close();
+        });
+      }
+    }
+    setupDialog("shortcutDialog", "openShortcutBtn");
+    setupDialog("settingsDialog", "openSettingsBtn");
+
+    document.querySelectorAll("[data-close-dlg]").forEach((btn) => {
+      btn.addEventListener("click", () => document.getElementById(btn.dataset.closeDlg).close());
+    });
+
+    // 3-state theme control synced with <meta name="color-scheme">
+    const metaScheme = document.querySelector('meta[name="color-scheme"]');
+    function syncThemeButtons() {
+      const saved = localStorage.getItem("omnigrab-scheme") || "system";
+      document.querySelectorAll("#themeBar [data-scheme]").forEach((b) => {
+        b.classList.toggle("active", b.dataset.scheme === saved);
+      });
+    }
+    document.querySelectorAll("#themeBar [data-scheme]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const mode = btn.dataset.scheme;
+        if (mode === "system") {
+          localStorage.removeItem("omnigrab-scheme");
+          metaScheme.content = "light dark";
+        } else {
+          localStorage.setItem("omnigrab-scheme", mode);
+          metaScheme.content = mode;
+        }
+        syncThemeButtons();
+      });
+    });
+
+    syncThemeButtons();
+    renderSlots();
+    fetchTasks();
+    setInterval(fetchTasks, 1600);
+  </script>
+</body>
+</html>
