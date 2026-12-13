@@ -4,13 +4,13 @@ import os
 import plistlib
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import time
 import urllib.parse
 import uuid
 import zlib
-import struct
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -28,6 +28,8 @@ STORAGE_ROOT = Path(tempfile.gettempdir()) / "omnigrab_ios_storage"
 STORAGE_ROOT.mkdir(parents=True, exist_ok=True)
 SHORTCUT_CACHE_DIR = STORAGE_ROOT / "shortcuts_cache"
 SHORTCUT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+COOKIES_DIR = STORAGE_ROOT / "cookies"
+COOKIES_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def resolve_ffmpeg_path() -> Optional[str]:
@@ -86,6 +88,16 @@ def sanitize_filename(name: str, fallback: str = "OmniGrab_Video") -> str:
     cleaned = re.sub(r'[\\/:*?"<>|\x00-\x1f%]', " ", name)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return (cleaned[:95] if cleaned else fallback)
+
+
+def client_cookies_path(client_id: Optional[str]) -> Optional[Path]:
+    if not client_id:
+        return None
+    safe_cid = re.sub(r"[^a-zA-Z0-9_-]", "", client_id)[:64]
+    if not safe_cid:
+        return None
+    p = COOKIES_DIR / f"{safe_cid}.txt"
+    return p if p.exists() and p.stat().st_size > 10 else None
 
 
 # ---------------- Direct X (18+/NSFW capable) & TikTok Resolvers ---------------- #
@@ -205,7 +217,14 @@ async def stream_direct_download(url: str, dest: Path, progress_cb=None) -> None
                         progress_cb(pct)
 
 
-def run_ytdlp_blocking(target_url: str, fmt: str, out_dir: Path, forced_title: Optional[str], progress_cb=None) -> Path:
+def run_ytdlp_blocking(
+    target_url: str,
+    fmt: str,
+    out_dir: Path,
+    forced_title: Optional[str],
+    cookie_file: Optional[Path] = None,
+    progress_cb=None,
+) -> Path:
     out_tmpl = (
         str(out_dir / f"{sanitize_filename(forced_title)}.%(ext)s")
         if forced_title
@@ -225,23 +244,25 @@ def run_ytdlp_blocking(target_url: str, fmt: str, out_dir: Path, forced_title: O
         elif st == "finished":
             progress_cb("merging", 98.0, (d.get("info_dict") or {}).get("title"))
 
-    ydl_opts = {
+    base_opts = {
         "noplaylist": True,
         "outtmpl": out_tmpl,
         "windowsfilenames": True,
         "nocheckcertificate": True,
         "quiet": True,
         "no_warnings": True,
-        "retries": 5,
-        "fragment_retries": 5,
+        "retries": 4,
+        "fragment_retries": 4,
         "progress_hooks": [hook],
     }
     if FFMPEG_BIN:
-        ydl_opts["ffmpeg_location"] = FFMPEG_BIN
+        base_opts["ffmpeg_location"] = FFMPEG_BIN
+    if cookie_file and cookie_file.exists():
+        base_opts["cookiefile"] = str(cookie_file)
 
     if fmt == "audio_mp3":
-        ydl_opts["format"] = "bestaudio/best"
-        ydl_opts["postprocessors"] = [
+        base_opts["format"] = "bestaudio/best"
+        base_opts["postprocessors"] = [
             {
                 "key": "FFmpegExtractAudio",
                 "preferredcodec": "mp3",
@@ -250,21 +271,48 @@ def run_ytdlp_blocking(target_url: str, fmt: str, out_dir: Path, forced_title: O
         ]
     else:
         if fmt == "video_720p":
-            ydl_opts["format"] = "bestvideo*[height<=720]+bestaudio/best[height<=720]/best"
+            base_opts["format"] = "bestvideo*[height<=720]+bestaudio/best[height<=720]/best"
         elif fmt == "video_1080p":
-            ydl_opts["format"] = "bestvideo*[height<=1080]+bestaudio/best[height<=1080]/best"
+            base_opts["format"] = "bestvideo*[height<=1080]+bestaudio/best[height<=1080]/best"
         else:
-            ydl_opts["format"] = "bestvideo*+bestaudio/best"
+            base_opts["format"] = "bestvideo*+bestaudio/best"
 
         # Critical for iPhone Photos compatibility: prefer H.264 + M4A and ensure AAC audio + faststart in MP4!
-        ydl_opts["format_sort"] = ["proto:https", "vcodec:h264", "fps", "res", "acodec:m4a"]
-        ydl_opts["merge_output_format"] = "mp4"
-        ydl_opts["postprocessor_args"] = {
+        base_opts["format_sort"] = ["proto:https", "vcodec:h264", "fps", "res", "acodec:m4a"]
+        base_opts["merge_output_format"] = "mp4"
+        base_opts["postprocessor_args"] = {
             "merger": ["-c:v", "copy", "-c:a", "aac", "-movflags", "+faststart"]
         }
 
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        ydl.download([target_url])
+    is_youtube = detect_platform(target_url) == "YouTube"
+    # On cloud datacenter IPs (Render), YouTube challenges default web client.
+    # Try Innertube tv_embedded/android_vr/ios clients automatically when no custom cookies exist.
+    client_strategies = (
+        [["tv_embedded", "android_vr"], ["android_vr"], ["ios"], None]
+        if (is_youtube and not cookie_file)
+        else [None]
+    )
+
+    last_err: Optional[Exception] = None
+    for clients in client_strategies:
+        opts = dict(base_opts)
+        if clients:
+            opts["extractor_args"] = {"youtube": {"player_client": clients}}
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                ydl.download([target_url])
+            last_err = None
+            break
+        except Exception as e:
+            last_err = e
+            # Clean any partial files before retrying next client
+            for p in out_dir.iterdir():
+                if p.is_file():
+                    p.unlink(missing_ok=True)
+            continue
+
+    if last_err is not None:
+        raise last_err
 
     ignored = {".part", ".ytdl", ".tmp", ".temp", ".json", ".jpg", ".jpeg", ".png", ".webp", ".vtt", ".srt"}
     files = [p for p in out_dir.iterdir() if p.is_file() and p.stat().st_size > 0 and p.suffix.lower() not in ignored]
@@ -274,7 +322,13 @@ def run_ytdlp_blocking(target_url: str, fmt: str, out_dir: Path, forced_title: O
     return files[0]
 
 
-async def process_media_download(url: str, fmt: str, work_dir: Path, on_update=None) -> tuple[Path, str]:
+async def process_media_download(
+    url: str,
+    fmt: str,
+    work_dir: Path,
+    cookie_file: Optional[Path] = None,
+    on_update=None,
+) -> tuple[Path, str]:
     platform = detect_platform(url)
 
     # 1. X / Twitter fast-path (supports 18+/NSFW without cookies!)
@@ -301,6 +355,7 @@ async def process_media_download(url: str, fmt: str, work_dir: Path, on_update=N
                     fmt,
                     work_dir,
                     title,
+                    None,
                     lambda st, pct, t: on_update(st, pct, t or title) if on_update else None,
                 )
                 return out_file, title
@@ -315,7 +370,9 @@ async def process_media_download(url: str, fmt: str, work_dir: Path, on_update=N
             if on_update:
                 on_update(st, pct, detected_holder["title"])
 
-        out_file = await asyncio.to_thread(run_ytdlp_blocking, url, fmt, work_dir, None, ytdlp_cb)
+        out_file = await asyncio.to_thread(
+            run_ytdlp_blocking, url, fmt, work_dir, None, cookie_file, ytdlp_cb
+        )
         final_title = detected_holder["title"] or out_file.stem
         return out_file, final_title
     except Exception as primary_err:
@@ -338,12 +395,14 @@ def friendly_error(err: Exception) -> str:
     low = msg.lower()
     if "xoá/đình chỉ" in low or "không chứa video" in low or "chỉ có ảnh" in low:
         return msg
+    if "not a bot" in low or "sign in to confirm" in low:
+        return "YouTube chặn IP Cloud — vào Tuỳ chỉnh dán Cookies hoặc dùng app Android"
     if "no video could be found" in low:
         return "Bài đăng này không chứa video"
     if "unsupported url" in low:
         return "Link này không chứa video hỗ trợ"
     if "private" in low or "login" in low or "sign in" in low:
-        return "Video riêng tư yêu cầu đăng nhập"
+        return "Video riêng tư — cần dán Cookies trong mục Tuỳ chỉnh"
     clean = re.sub(r"\x1b\[[0-9;]*m", "", msg)
     for line in clean.splitlines():
         if "ERROR:" in line:
@@ -366,6 +425,7 @@ class QueueTask:
         self.error: Optional[str] = None
         self.file_path: Optional[Path] = None
         self.file_name: Optional[str] = None
+        self.file_size: int = 0
         self.mime_type: str = "audio/mpeg" if fmt == "audio_mp3" else "video/mp4"
         self.created_at = time.time()
 
@@ -380,6 +440,7 @@ class QueueTask:
             "progress": round(self.progress, 1),
             "error": self.error,
             "file_name": self.file_name,
+            "file_size": self.file_size,
             "mime_type": self.mime_type,
             "download_url": f"/api/file/{self.id}" if self.status == "completed" else None,
         }
@@ -405,10 +466,14 @@ async def execute_queue_task(task: QueueTask) -> None:
                 task.title = title
 
         try:
-            out_file, final_title = await process_media_download(task.url, task.format, task_dir, on_update)
+            cookie_file = client_cookies_path(task.client_id)
+            out_file, final_title = await process_media_download(
+                task.url, task.format, task_dir, cookie_file=cookie_file, on_update=on_update
+            )
             task.title = final_title
             task.file_path = out_file
             task.file_name = out_file.name
+            task.file_size = out_file.stat().st_size if out_file.exists() else 0
             task.mime_type = "audio/mpeg" if out_file.suffix.lower() == ".mp3" else "video/mp4"
             task.progress = 100.0
             task.status = "completed"
@@ -430,11 +495,6 @@ def cleanup_old_tasks() -> None:
 # ---------------- Apple-Signed iOS Shortcut Generator ---------------- #
 
 def build_signed_ios_shortcut(base_url: str) -> tuple[bytes, bool]:
-    """
-    Generates an iOS Shortcut supporting BOTH:
-    1) 1-Tap Share Sheet from TikTok / X / YouTube / FB / IG / Reddit
-    2) Back-Tap / Control Center Pop-up allowing pasting 1 or MULTIPLE links at once!
-    """
     safe_key = re.sub(r"[^a-zA-Z0-9._-]", "_", base_url)
     cached_signed = SHORTCUT_CACHE_DIR / f"OmniGrab_{safe_key}_signed.shortcut"
     if cached_signed.exists():
@@ -452,7 +512,6 @@ def build_signed_ios_shortcut(base_url: str) -> tuple[bytes, bool]:
     attach_range = f"{{{len(dl_prefix)}, 1}}"
 
     actions = [
-        # If Shortcut Input has any value (triggered via Share Sheet)
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
             "WFWorkflowActionParameters": {
@@ -480,7 +539,6 @@ def build_signed_ios_shortcut(base_url: str) -> tuple[bytes, bool]:
                 }
             },
         },
-        # Otherwise (triggered via Back Tap / Control Center / Home Screen) -> Pop-up input box right on top of current app!
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
             "WFWorkflowActionParameters": {
@@ -504,7 +562,6 @@ def build_signed_ios_shortcut(base_url: str) -> tuple[bytes, bool]:
                 "UUID": u_if_out,
             },
         },
-        # Extract all URLs from input (handles captions + multiple pasted links!)
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.detect.link",
             "WFWorkflowActionParameters": {
@@ -518,7 +575,6 @@ def build_signed_ios_shortcut(base_url: str) -> tuple[bytes, bool]:
                 },
             },
         },
-        # Loop over every detected URL and save each video straight to iPhone Photos in background!
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.repeat.each",
             "WFWorkflowActionParameters": {
@@ -623,27 +679,31 @@ def build_signed_ios_shortcut(base_url: str) -> tuple[bytes, bool]:
     return unsigned_bytes, False
 
 
-def generate_apple_touch_png() -> bytes:
-    """Generates a clean 180x180 monochrome PNG icon (#141413 background with warm ivory downward arrow)."""
-    w, h = 180, 180
-    bg = (20, 20, 19, 255)
-    fg = (247, 246, 243, 255)
+def generate_icon_png(size: int) -> bytes:
+    """Generates a crisp monochrome PNG icon at any size (180, 192, 512) for iOS & Android PWA install."""
+    w = h = size
+    bg = bytes((20, 20, 19, 255))
+    fg = bytes((247, 246, 243, 255))
+    cx = size / 2.0
 
     rows = []
     for y in range(h):
-        row = bytearray([0])  # filter type 0
+        ny = y / size
+        row = bytearray([0])
         for x in range(w):
+            nx = x / size
+            dx = abs(nx - 0.5)
             draw = False
             # Vertical shaft
-            if 82 <= x <= 97 and 44 <= y <= 108:
+            if dx <= 0.045 and 0.24 <= ny <= 0.60:
                 draw = True
             # Arrow head V
-            if 84 <= y <= 122:
-                dist = 122 - y
-                if abs(x - 90) <= dist + 6 and abs(x - 90) >= max(0, dist - 12):
+            if 0.46 <= ny <= 0.68:
+                dist = 0.68 - ny
+                if dx <= dist + 0.035 and dx >= max(0.0, dist - 0.068):
                     draw = True
             # Bottom bar
-            if 58 <= x <= 122 and 130 <= y <= 141:
+            if dx <= 0.18 and 0.72 <= ny <= 0.785:
                 draw = True
             row.extend(fg if draw else bg)
         rows.append(bytes(row))
@@ -657,7 +717,9 @@ def generate_apple_touch_png() -> bytes:
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw_data, 9)) + chunk(b"IEND", b"")
 
 
-APPLE_ICON_PNG = generate_apple_touch_png()
+ICON_180_PNG = generate_icon_png(180)
+ICON_192_PNG = generate_icon_png(192)
+ICON_512_PNG = generate_icon_png(512)
 
 
 # ---------------- FastAPI Application ---------------- #
@@ -669,6 +731,11 @@ class EnqueuePayload(BaseModel):
     client_id: str
     urls: List[str]
     format: str = "video_max"
+
+
+class CookiesPayload(BaseModel):
+    client_id: str
+    cookies: str = ""
 
 
 def resolve_public_base_url(request: Request) -> str:
@@ -690,26 +757,70 @@ async def index():
     return (STATIC_DIR / "index.html").read_text(encoding="utf-8")
 
 
+@app.get("/sw.js")
+async def service_worker():
+    return Response(
+        content=(STATIC_DIR / "sw.js").read_text(encoding="utf-8"),
+        media_type="application/javascript",
+        headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"},
+    )
+
+
 @app.get("/apple-touch-icon.png")
 async def apple_touch_icon():
-    return Response(content=APPLE_ICON_PNG, media_type="image/png")
+    return Response(content=ICON_180_PNG, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/icon-192.png")
+async def icon_192():
+    return Response(content=ICON_192_PNG, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/icon-512.png")
+async def icon_512():
+    return Response(content=ICON_512_PNG, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
 
 @app.get("/manifest.json")
 async def pwa_manifest():
     return JSONResponse(
         {
+            "id": "/",
             "name": "OmniGrab",
             "short_name": "OmniGrab",
+            "description": "Tải video đa nền tảng không quảng cáo",
             "start_url": "/",
+            "scope": "/",
             "display": "standalone",
+            "orientation": "portrait",
             "background_color": "#F7F6F3",
             "theme_color": "#F7F6F3",
             "icons": [
-                {"src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png"}
+                {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+                {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
             ],
-        }
+        },
+        media_type="application/manifest+json",
     )
+
+
+@app.post("/api/cookies")
+async def api_save_cookies(payload: CookiesPayload):
+    safe_cid = re.sub(r"[^a-zA-Z0-9_-]", "", payload.client_id)[:64]
+    if not safe_cid:
+        raise HTTPException(status_code=400, detail="Thiếu client_id")
+    p = COOKIES_DIR / f"{safe_cid}.txt"
+    text = payload.cookies.strip()
+    if not text:
+        p.unlink(missing_ok=True)
+        return {"ok": True, "enabled": False}
+    p.write_text(text + "\n", encoding="utf-8")
+    return {"ok": True, "enabled": True}
+
+
+@app.get("/api/cookies")
+async def api_has_cookies(client_id: str = Query(...)):
+    return {"enabled": client_cookies_path(client_id) is not None}
 
 
 @app.post("/api/enqueue")
@@ -787,17 +898,14 @@ async def api_download_file(task_id: str):
     ascii_fallback = "OmniGrab." + t.file_path.suffix.lstrip(".")
     utf8_name = urllib.parse.quote(t.file_name or ascii_fallback)
     headers = {
-        "Content-Disposition": f"attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{utf8_name}"
+        "Content-Disposition": f"attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{utf8_name}",
+        "Cache-Control": "no-store",
     }
     return FileResponse(path=t.file_path, media_type=t.mime_type, headers=headers)
 
 
 @app.get("/dl")
 async def instant_shortcut_download(q: str = Query(...), format: str = Query("video_max")):
-    """
-    Single-step direct media stream endpoint built specifically for iOS Shortcuts:
-    Accepts raw Share Sheet text or URL, downloads H.264/AAC MP4, and streams the file straight back to iPhone Photos!
-    """
     urls = extract_urls(q)
     target = urls[0] if urls else q.strip()
     if not target.lower().startswith(("http://", "https://")):
@@ -807,7 +915,7 @@ async def instant_shortcut_download(q: str = Query(...), format: str = Query("vi
     work_dir.mkdir(parents=True, exist_ok=True)
 
     try:
-        out_file, _ = await process_media_download(target, format, work_dir, None)
+        out_file, _ = await process_media_download(target, format, work_dir, None, None)
         mime = "audio/mpeg" if out_file.suffix.lower() == ".mp3" else "video/mp4"
         ascii_name = "OmniGrab." + out_file.suffix.lstrip(".")
         utf8_name = urllib.parse.quote(out_file.name)
