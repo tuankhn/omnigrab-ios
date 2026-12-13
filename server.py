@@ -889,7 +889,7 @@ async def api_clear_finished(client_id: str = Query(...)):
     return {"ok": True}
 
 
-@app.get("/api/file/{task_id}")
+@app.api_route("/api/file/{task_id}", methods=["GET", "HEAD"])
 async def api_download_file(task_id: str):
     t = TASKS.get(task_id)
     if not t or not t.file_path or not t.file_path.exists():
@@ -933,7 +933,7 @@ async def instant_shortcut_download(q: str = Query(...), format: str = Query("vi
         raise HTTPException(status_code=422, detail=friendly_error(e))
 
 
-@app.get("/OmniGrab.shortcut")
+@app.api_route("/OmniGrab.shortcut", methods=["GET", "HEAD"])
 async def download_signed_shortcut(request: Request):
     prebuilt = BASE_DIR / "prebuilt_signed.shortcut"
     if prebuilt.exists() and not Path("/usr/bin/shortcuts").exists():
